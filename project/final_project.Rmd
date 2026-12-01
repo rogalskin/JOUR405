@@ -12,7 +12,143 @@ install.packages("cfbfastR")
 library
 ```
 
-Add a new chunk by clicking the *Insert Chunk* button on the toolbar or by pressing *Cmd+Option+I*.
+#New for 11/24 (I know it's late, my apologies, I had to disconnect from school as best I could and touch grass for a few days)
+
+#My parameters:
+# - Picking from all FBS QBs in 20-year span from 2007-2026  
+# - QBs with at least 200 passing attempts as a freshman and as a sophomore
+# - Statistics to be measured: completion percentage, yards per attempt, EPA/play
+# - Descriptive statistics to be calculated: mean, median, standard deviation
+# - Z-score to be calculated for each
+
+```{r epa-columns, eval=FALSE}
+# Do not add an install step for cfbfastR here. pkgdown and R CMD check
+# render this vignette against the package being built; installing the
+# CRAN release would overwrite that dev build, and any function added
+# since the last release would vanish mid-render.
+library(cfbfastR)
+library(dplyr)
+
+pbp <- cfbfastR::load_cfb_pbp(2014:2025)
+
+pbp |>
+  dplyr::filter(!is.na(EPA)) |>
+  dplyr::select(pos_team, def_pos_team, down, distance, yards_to_goal,
+                play_text, ep_before, ep_after, EPA) |>
+  dplyr::slice_head(n = 10)
+```
+
+```{r team-epa, eval=FALSE}
+offense <- pbp |>
+  dplyr::filter(!is.na(EPA)) |>
+  dplyr::group_by(team = pos_team) |>
+  dplyr::summarise(plays = dplyr::n(),
+                   epa_per_play = mean(EPA),
+                   total_epa = sum(EPA), .groups = "drop")
+
+defense <- pbp |>
+  dplyr::filter(!is.na(EPA)) |>
+  dplyr::group_by(team = def_pos_team) |>
+  dplyr::summarise(def_epa_per_play = mean(EPA), .groups = "drop")
+  # lower is better -- these are offense-signed
+
+offense |>
+  dplyr::inner_join(defense, by = "team") |>
+  dplyr::mutate(net = epa_per_play - def_epa_per_play) |>
+  dplyr::arrange(dplyr::desc(net)) |>
+  dplyr::filter(plays > 300)
+```
+
+
+
+
+
+
+
+
+
+#Below, I pulled in the add_qb_epa function from the nflfastR's additional functions and I started trying to retrofit it before deciding that it wasn't worth the struggle yet. There are other, more important things to get in place first. 
+
+```{r}
+add_qb_epa <- function(pbp) {
+
+  if (nrow(pbp) == 0) {
+    user_message("Nothing to do. Return passed data frame.", "info")
+  } else {
+    # drop existing values of clean_pbp
+    pbp <- pbp |> dplyr::select(-dplyr::any_of("qb_epa"))
+
+    fumbles_df <- pbp |>
+      dplyr::filter(.data$play_type == 'Pass Completion' & .data$fumble_lost == 1 & !is.na(.data$epa) & !is.na(.data$down)) |>
+      dplyr::mutate(
+        half_seconds_remaining = dplyr::if_else(
+          .data$half_seconds_remaining <= 6,
+          0,
+          .data$half_seconds_remaining - 6
+        ),
+        down = as.numeric(.data$down),
+        # save old stuff for testing/checking
+        posteam_timeouts_pre = .data$posteam_timeouts_remaining,
+        defeam_timeouts_pre = .data$defteam_timeouts_remaining,
+        down_old = .data$down,
+        ydstogo_old = .data$ydstogo,
+        epa_old = .data$epa,
+        # update yard line, down, yards to go from play result
+        yardline_100 = .data$yardline_100 - .data$yards_gained,
+        down = dplyr::if_else(.data$yards_gained >= .data$ydstogo, 1, .data$down + 1),
+        # if the fumble spot would have resulted in turnover on downs, need to give other team the ball and fix
+        change = dplyr::if_else(.data$down == 5, 1, 0), down = dplyr::if_else(.data$down == 5, 1, .data$down),
+        # yards to go is 10 if its a first down, update otherwise
+        ydstogo = dplyr::if_else(.data$down == 1, 10, .data$ydstogo - .data$yards_gained),
+        # 10 yards to go if possession change
+        ydstogo = dplyr::if_else(.data$change == 1, 10, .data$ydstogo),
+        # flip field and timeouts for possession change
+        yardline_100 = dplyr::if_else(.data$change == 1, 100 - .data$yardline_100, .data$yardline_100),
+        posteam_timeouts_remaining = dplyr::if_else(.data$change == 1,
+                                                    .data$defeam_timeouts_pre,
+                                                    .data$posteam_timeouts_pre),
+        defteam_timeouts_remaining = dplyr::if_else(.data$change == 1,
+                                                    .data$posteam_timeouts_pre,
+                                                    .data$defeam_timeouts_pre),
+        # fix yards to go for goal line (eg can't have 1st & 10 inside opponent 10 yard line)
+        ydstogo = dplyr::if_else(.data$yardline_100 < .data$ydstogo, .data$yardline_100, .data$ydstogo),
+        ep_old = .data$ep
+      ) |>
+      dplyr::select(
+        "game_id", "play_id",
+        "season", "home_team", "posteam", "roof", "half_seconds_remaining",
+        "yardline_100", "down", "ydstogo",
+        "posteam_timeouts_remaining", "defteam_timeouts_remaining",
+        "down_old", "ep_old", "change"
+      )
+
+    if (nrow(fumbles_df) > 0) {
+      new_ep_df <- calculate_expected_points(fumbles_df) |>
+        dplyr::mutate(ep = dplyr::if_else(.data$change == 1, -.data$ep, .data$ep), fixed_epa = .data$ep - .data$ep_old) |>
+        dplyr::select("game_id", "play_id", "fixed_epa")
+
+      pbp <- pbp |>
+        dplyr::left_join(new_ep_df, by = c("game_id", "play_id")) |>
+        dplyr::mutate(qb_epa = dplyr::if_else(!is.na(.data$fixed_epa), .data$fixed_epa, .data$epa)) |>
+        dplyr::select(-"fixed_epa")
+    } else {
+      pbp <- pbp |> dplyr::mutate(qb_epa = .data$epa)
+    }
+  }
+
+  message_completed("added qb_epa", ...)
+
+  return(pbp)
+}
+```
+
+```{r}
+pbp_with_qb_epa <- add_qb_epa(pbp)
+```
+
+
+
+
 
 #New for 11/16
 
@@ -56,7 +192,7 @@ passing_df <- dplyr::bind_rows(
                  passing_td,
                  passing_int,
                  passing_ypa) |>
-   arrange( desc(passing_yds), team)
+   arrange(desc(passing_yds), team)
 ```
 
 #Thanks for your help on this. These season player stats go back to 2007, meaning I can call it an even last 20 years of information. It contains all sorts of passing statistics, and it also has some extra stats like EPA/play. The most important columns for my analysis will be the various stats, such as completion percentage, yards per attempt, EPA/play, etc. 
