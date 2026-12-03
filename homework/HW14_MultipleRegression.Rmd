@@ -1,6 +1,6 @@
 ---
 title: "Multiple Regression Analysis: Maryland Voter Turnout"
-name: "YOUR NAME HERE"
+name: "Nolan Rogalski"
 ---
 
 # Introduction
@@ -26,7 +26,7 @@ head(md_turnout)
 
 Before building our model, let's explore the data to understand the variables and their relationships. Examine the correlation matrix to see how the independent variables relate to each other and to the dependent variable (voter turnout). Which variables seem to be correlated? Are there any that are not correlated at all? Also look at the multiple scatterplots. Which variables seem to have a linear relationship with the dependent variable? Which do not?
 
-ANSWER HERE
+#It appears that the most closely correlated variables with voter turnout are unemployed percentage and the percentage of the population with a bachelor's degree or higher. Those two seem to have a fairly linear relationship. It also seems like a high percentage of white people is correlated with greater voter turnout, but that one does not have a linear relationship, it's like you either have it or you don't. Meanwhile, it looks like median age and population really don't have any correlation with the dependent variable, they're scattered all over the place. In terms of the relationships between one another, it appears that income and percentage of the population with a bachelor's degree or higher have a strong overlap, those data points seem to be in very similar locations. 
 
 ```{r}
 # Summary statistics
@@ -87,7 +87,7 @@ The coefficients tell us the estimated effect of each independent variable on th
 
 Examine the output of the model, checking the coefficients, residuals, and overall model fit. How well does this multiple variable model predict turnout? Do any of the variables seem to be insignificant? Is this a useful model, based on what you've seen? Why?
 
-ANSWER HERE
+#This model predicts turnout incredibly well, which is signified by the residual standard error of 0.02, which is incredibly close to zero. The model's predictions are almost exactly on. The multiple R-squared says that about 85% of the variance can be explained by the model, which is again an incredibly impressive model. Adjusted R-squared of 0.8 shows that it fits to 80%, which shows that there is likely a better fit that can be acquired by removing some variables and tweaking things. The variables that pop up as insignificant to me are percentage of population with bachelor's employment and overall population. The p-scores are incredibly far away from 0.05, which appears to show insignificance. This is a useful model, though, because if its average error on predictions is 0.02 percentage points, then it's doing an excellent job. That is definitely accurate enough to use, although again, it could probably be even better.
 
 ```{r}
 # Build initial model with all predictors
@@ -101,19 +101,19 @@ summary(initial_model)
 
 Create three alternative models by adding or removing variables to see if we can improve the model's performance. Turnout will always be the dependent variable, but you should alter the independent variables by removing or adding some. Then compare the models using adjusted R-squared values. Are any of the models significantly better than the others?
 
-ANSWER HERE
+#The one model that came out as clearly the best was model 4, which removed both the income and percentage of population with a bachelor's degree or higher. I then went and removed the percentage of the population that's unemployed for model 3, but that one ended up not having enough information, the adjusted R-squared value dropped significantly. Model 2, which added back in the population and percentage unemployed, was better, but still not good enough compared to the one that removed two variables. However, the fact that the model's adjusted R-squared value ranged from 0.80 to 0.82 indicates that the model is probably about as good as it's going to get. I think it's almost fully hit up against the limits of what it can explain, because of course, these factors aren't guaranteed to explain 100% of what's happening. 
 
 ```{r}
 # Model 2
-model2 <- lm(turnout ~ REPLACE ME, data = md_turnout)
+model2 <- lm(turnout ~ population + income + pct_unemployed + median_age + pct_white, data = md_turnout)
 summary(model2)
 
 # Model 3
-model3 <- lm(turnout ~ REPLACE ME, data = md_turnout)
+model3 <- lm(turnout ~ income + median_age + pct_white, data = md_turnout)
 summary(model3)
 
 # Model 4
-model4 <- lm(turnout ~ REPLACE ME, data = md_turnout)
+model4 <- lm(turnout ~ income + pct_unemployed + median_age + pct_white, data = md_turnout)
 summary(model4)
 
 # Compare models
@@ -141,4 +141,4 @@ ggplot(model_comparison, aes(x = reorder(Model, Adjusted_R_squared), y = Adjuste
 
 Without using the words "multiple regression model", describe how you could use this analysis to cover an election or voter participation story.
 
-ANSWER HERE
+#This analysis can be used to cover an election story by helping to provide an understanding of what the expected voter action should be in a certain location based on some Census statistics. It indicates that a combination of income, unemployment percentage, median age and percentage of the population that is white is best to consider when determining what the expectations should be for a location's voter turnout. It can also provide clues on what communities and backgrounds to explore when asking people whether or not they are going out to vote — an exploration of a city's unemployed population, for example, or of the non-white sector of the city's population, could yield valuable insight into how an election may go. 
