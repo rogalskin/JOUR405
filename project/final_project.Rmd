@@ -7,10 +7,400 @@ This is an [R Markdown](http://rmarkdown.rstudio.com) Notebook. When you execute
 
 Try executing this chunk by clicking the *Run* button within the chunk or by placing your cursor inside it and pressing *Cmd+Shift+Enter*. 
 
+#I need to install packages to make things run. 
+
 ```{r}
 install.packages("cfbfastR")
-library
+library(cfbfastR)
+library(dplyr)
+library(purrr)
+library(tidyr)
+library(ggplot2)
+install.packages("ggrepel")
+library(ggrepel)
 ```
+
+#They are installed! I evaluate this result as complete. 
+
+#New for December
+
+#I have flipped away from defining as freshman and sophomore beacuse that's sticky and messy and I cannot do that easily. Instead, we're going to go with quarterbacks who are "starters", which is defined as minimum 200 pass attempts in a season for two years in a row for the first time in their career. This could apply to a true freshman who then plays their sophomore season, like Malik Washington, or guys that sat for awhile and got years as a starter back-to-back. I'm not including the third or fourth years hitting the minimum attempts because that's a different experience level, and I'm not including guys who had years skipped from injury because I want to keep this as relatable to Washington as possible. 
+
+#I hypothesize that Malik Washington is going to not have progressed to a statistically significant degree among other similar situation passers. I think he will be in the bottom 50% of passers in similar situations.
+
+#After several hours of work and iteration and re-iteration with Gemini, I have decided on using specifically CFB-era data. This is a convenient backstop that allows me to compare all quarterbacks in a common era of the game, which wil likely make the data more relevant. This is a choice of fair necessity: the ESPN data incorporating 2026 quarterbacks stretches back only to 2014, while some other CFBFastR play by play data stretches back another decade but doesn't include 2026. So to avoid a mess (I tried) we're just sticking with that data. 
+
+#Below is the code to create a table of quarterbacks who had minimum 200 pass attempts in back-to-back seasons for the first time in their career, Malik Washington included. I used Gemini to help me with this process. The link to my AI conversation can be found here: https://gemini.google.com/share/d/10drNzyxKu6TTJaUtM3sHm3QwJ5miY0VC?usp=sharing. There was some extra hypothetical playing with things that happened after the moment I copied the link from, but I attempted to branch it into a new chat where I actually ended things and landed on solid code for a copy spot to try to save you a few seconds of scrolling. Past that was just me trying to figure things out and running into situations that caused me to trip the 18GB maximum for R and trying to work around it. Spoiler: didn't work.
+
+```{r}
+# 1. Load 2014–2026 play-by-play from the live ESPN release
+pbp <- load_espn_cfb_pbp(seasons = 2014:2026) |>
+  rename(year = season)
+```
+
+#This gave me the play-by-play data I'll be using to observe the changes. It all looks good, just quite dense.  
+
+```{r}
+min_attempts <- 200
+
+# 2. Identify valid QB-seasons
+valid_qb_seasons <- pbp |>
+  filter(pass_attempt == 1, !is.na(passer_player_name)) |>
+  count(qb_name = passer_player_name, year, name = "season_attempts") |>
+  filter(season_attempts >= min_attempts)
+
+# 3. Gather all action plays for those specific QB-seasons
+qb_plays <- pbp |>
+  mutate(
+    qb_name = coalesce(passer_player_name, rusher_player_name),
+    play_role = case_when(
+      pass_attempt == 1 | sack == 1 ~ "dropback",
+      rush == 1 ~ "qb_rush",
+      TRUE ~ NA_character_
+    ),
+    competitive = wp_before >= 0.05 & wp_before <= 0.95
+  ) |>
+  filter(!is.na(play_role), !is.na(qb_name)) |>
+  semi_join(valid_qb_seasons, by = c("qb_name", "year"))
+
+# 4. Summarize by QB and season
+qb_season_comparison <- qb_plays |>
+  group_by(qb_name, year) |>
+  summarise(
+    team_id = paste(unique(pos_team), collapse = "/"),
+    games = n_distinct(game_id),
+    attempts = sum(pass_attempt == 1, na.rm = TRUE),
+    dropbacks = sum(play_role == "dropback"),
+    qb_rushes = sum(play_role == "qb_rush"),
+    total_qb_epa = round(sum(EPA, na.rm = TRUE), 1),
+    epa_per_play = round(mean(EPA, na.rm = TRUE), 3),
+    comp_epa_per_play = round(mean(EPA[competitive], na.rm = TRUE), 3),
+    dropback_epa = round(mean(EPA[play_role == "dropback"], na.rm = TRUE), 3),
+    rush_epa_per_play = round(mean(EPA[play_role == "qb_rush"], na.rm = TRUE), 3),
+    success_rate = round(mean(EPA > 0, na.rm = TRUE) * 100, 1),
+    explosive_play_rate = round(mean(statYardage >= 20, na.rm = TRUE) * 100, 1),
+    comp_pct = round(sum(completion == 1, na.rm = TRUE) / attempts * 100, 1),
+    ypa = round(sum(statYardage[pass_attempt == 1], na.rm = TRUE) / attempts, 2),
+    ypc = round(sum(statYardage[completion == 1], na.rm = TRUE) / sum(completion == 1, na.rm = TRUE), 2),
+    td_rate = round(sum(pass_td == 1, na.rm = TRUE) / attempts * 100, 1),
+    int_rate = round(sum(int == 1, na.rm = TRUE) / attempts * 100, 1),
+    sack_rate = round(sum(sack == 1, na.rm = TRUE) / dropbacks * 100, 1),
+    late_down_epa = round(mean(EPA[down %in% c(3, 4)], na.rm = TRUE), 3),
+    red_zone_epa = round(mean(EPA[start.yardsToEndzone <= 20], na.rm = TRUE), 3),
+    total_wpa = round(sum(wpa, na.rm = TRUE), 2),
+    .groups = "drop"
+  )
+
+# 5. Isolate QBs with consecutive qualifying seasons (first 2 seasons only)
+consecutive_qb_seasons <- qb_season_comparison |>
+  arrange(qb_name, year) |>
+  group_by(qb_name) |>
+  filter((lead(year) - year == 1) | (year - lag(year) == 1)) |>
+  filter(n() >= 2) |>
+  slice(1:2) |>
+  filter(max(year) - min(year) == 1) |>
+  mutate(starter_year = row_number()) |>
+  ungroup() |>
+  select(qb_name, starter_year, year, team_id, everything())
+
+qb_season_comparison |>
+  filter(qb_name == "Malik Washington") |>
+  print(width = Inf)
+```
+
+#Now that I have this data, I'm going to be able to solve for this the way I want. Even with the model, this took me a good 2 hours of testing and re-testing. I assume that this use case is a legitimate one for going to AI given the entire other class we had, and I think I pretty comprehensively understand everything that is said here. I just wouldn't have been able to do this if I'd been given 10 hours on my own. You'll also notice I upped the minimum pass attempts to my standard of 200 and lost about 100 quarterback seasons in the process because I'm not a complete lemming. Or so I think.  
+
+#Running into this data, one of the things I did not consider before pulling all this data out was whether I wanted to incorporate quarterbacks who played for different teams over those two seasons. After thinking about it for awhile, I've decided I do. That constant transferring is the reality of football now, and a quarterback's ability to improve can always be placed in a myriad of contexts whether quarterbacks stick around or transfer — like, say, losing your entire starting receiving corps from year 1 to year 2 while staying on one team, as Washington did. 
+
+#Now that I have this data set up, the process should be fairly simple. I'll need a new table to take the stats from the consecutive_qb_seasons table, find the difference in y2 and y1 stats for each quarterback, and then plot where they stand in relation to other quarterbacks. I'm thinking this could be done on a grid; some sort of scatter plot would likely be the best option here. I also think that I will need to create an overall profile of Washington, preferably showing the percentile rank of where he compares with quarterbacks. I'll come to you in the morning for assistance with this.
+
+#For now, I'll just pull up Washington's stats in the way I know how. I want to look at 2025 and 2026 and see if there's anything that really sticks out to me.
+
+```{r}
+qb_season_comparison |>
+  filter(qb_name == "Malik Washington") |>
+  print(width = Inf)
+```
+#One thing that stood out to me initially is it felt like Washington was running a lot more this year, but he only finished with four more rushes in one fewer game played. But the major statistical differences come in his dropback EPA moving down to negative... not good. It's interesting to see that his success rate and yards per completion are practically the same. The big-play differences are clear — touchdowns are down, picks and sacks are up. The drop in his late down EPA is stunning. But also, he was way, way more useful in the red zone. It's a very mixed bag, from what I can see. 
+
+#However, these stats don't mean as much without being able to compare them to other quarterbacks in his situation. That'll allow me to better quantify , it's time to make an index. I'll be getting some help from friend Gemini again. That conversation is here: 
+
+```{r}
+# Stats where higher values = better performance
+higher_better <- c(
+  "total_qb_epa", "epa_per_play", "comp_epa_per_play", "dropback_epa",
+  "rush_epa_per_play", "success_rate", "explosive_play_rate",
+  "comp_pct", "ypa", "ypc", "td_rate",
+  "late_down_epa", "red_zone_epa", "total_wpa"
+)
+
+# Stats where lower values = better performance
+lower_better <- c("int_rate", "sack_rate")
+
+qb_percentiles <- consecutive_qb_seasons %>%
+  group_by(starter_year) %>%
+  mutate(
+    # Rank higher-is-better stats from 0 to 100
+    across(
+      all_of(higher_better),
+      ~ round(percent_rank(.) * 100, 1),
+      .names = "{.col}_pct"
+    ),
+    # Invert lower-is-better stats using desc() so fewer INTs/sacks = higher percentile
+    across(
+      all_of(lower_better),
+      ~ round(percent_rank(desc(.)) * 100, 1),
+      .names = "{.col}_pct"
+    )
+  ) %>%
+  ungroup()
+```
+
+#Below, I got Gemini to create a sort of "report card" for a quarterback looking at how different percentage statistics compared from one year to another. 
+
+```{r}
+qb_percentiles %>%
+  filter(qb_name == "Malik Washington") %>%
+  select(starter_year, ends_with("_pct")) %>%
+  pivot_longer(
+    cols = ends_with("_pct"),
+    names_to = "metric",
+    values_to = "percentile"
+  ) %>%
+  mutate(metric = sub("_pct$", "", metric)) %>%
+  pivot_wider(
+    id_cols = metric,
+    names_from = starter_year,
+    values_from = percentile,
+    names_prefix = "year_"
+  ) %>%
+  mutate(yoy_change = year_2 - year_1)
+```
+
+#I wasn't too pleased with how that turned out, so then along the lines of its prompting, I had Gemini that into a function where I could see straight up what the statistics or rates were in the first and second year, the percentages of those, and the difference in percentage. 
+
+```{r}
+inspect_qb <- function(name, data = qb_percentiles, team = NULL, metrics = NULL) {
+  default_metrics <- c(
+    "total_qb_epa", "epa_per_play", "comp_epa_per_play", "dropback_epa",
+    "rush_epa_per_play", "success_rate", "explosive_play_rate",
+    "comp_pct", "ypa", "ypc", "td_rate", "int_rate", "sack_rate",
+    "late_down_epa", "red_zone_epa", "total_wpa"
+  )
+  
+  stats_to_check <- if (is.null(metrics)) default_metrics else metrics
+  
+  # Filter to the requested QB (and optional team)
+  qb_df <- data %>%
+    filter(qb_name == name)
+  
+  if (!is.null(team)) {
+    qb_df <- qb_df %>% filter(grepl(team, team_id, ignore.case = TRUE))
+  }
+  
+  # Safety checks for missing QBs or duplicate name collisions
+  if (nrow(qb_df) == 0) {
+    stop(paste0("No rows found for qb_name = '", name, "'. Check spelling or capitalization."))
+  }
+  
+  if (any(duplicated(qb_df$starter_year))) {
+    stop(paste0(
+      "Multiple entries found for '", name, "' in the same starter_year. ",
+      "Pass the `team` argument to disambiguate."
+    ))
+  }
+  
+  # Print quick context header (seasons and teams)
+  seasons_info <- qb_df %>%
+    arrange(starter_year) %>%
+    mutate(label = paste0("Yr ", starter_year, ": ", year, " (", team_id, ", ", attempts, " att)")) %>%
+    pull(label)
+  
+  cat(name, "—", paste(seasons_info, collapse = " | "), "\n\n")
+  
+  # Reshape raw values and percentiles side-by-side
+  qb_df %>%
+    select(starter_year, all_of(stats_to_check), all_of(paste0(stats_to_check, "_pct"))) %>%
+    rename_with(~ paste0(., "_raw"), all_of(stats_to_check)) %>%
+    pivot_longer(
+      cols = -starter_year,
+      names_to = c("metric", ".value"),
+      names_pattern = "^(.*)_(raw|pct)$"
+    ) %>%
+    pivot_wider(
+      id_cols = metric,
+      names_from = starter_year,
+      values_from = c(raw, pct),
+      names_glue = "yr{starter_year}_{.value}",
+      names_vary = "slowest"
+    ) %>%
+    mutate(
+      pct_change = if ("yr2_pct" %in% names(.) && "yr1_pct" %in% names(.)) {
+        round(yr2_pct - yr1_pct, 1)
+      } else {
+        NA_real_
+      }
+    )
+}
+
+inspect_qb("Malik Washington")
+```
+
+#That gives us a nice glimpse at Washington's raw stats and the percentile in which he ranks among similar situation quarterbacks. The 21st percentile EPA is bad. He barely has an impact on his team's chances of winning in that sense. His EPA is in a much better percentile (39th) in competitive scenarios, where win probability is between 5% and 95%, which is something of note. However, as an actual number, the difference doesn't appear to be all that great. He's good with his legs when he chooses to use them, but bottom 20% of QB in success rate and explosive play rate isn't good. He had fewer attempts this year for effectively the same per-reception yardage, which is still brutally low. His touchdown rate is in the FIFTH percentile, he dropped off dramatically in pick rate, his sack rate remains elite (statistically the best part about him). Late down EPA improved somewhat but critically is still negative. Red zone EPA is a really good improvement, and a slight bump in win probability added is good. 
+
+#Overall, this is a profile that proves my hypothesis true. Washington did not make statistically significant progress, and he is in the bottom 50% of passers in similar year 1-2 moves in a variety of statistics, including some that theoretically zero in on his performance as a quarterback without weighing the scenario around him as much.
+
+#Next, I trusted Gemini to create a function to graph the quarterbacks in the manner I'd want. 
+
+```{r}
+plot_qb_vectors <- function(data = qb_percentiles,
+                            x_stat = "epa_per_play",
+                            y_stat = "success_rate",
+                            highlight_qbs = c("Malik Washington"),
+                            show_all_arrows = FALSE) {
+  
+  # 1. Reshape wide so each QB has Year 1 (start) and Year 2 (end) coordinates on one row
+  wide_qbs <- data %>%
+    select(qb_name, starter_year, all_of(c(x_stat, y_stat))) %>%
+    pivot_wider(
+      id_cols = qb_name,
+      names_from = starter_year,
+      values_from = all_of(c(x_stat, y_stat)),
+      names_sep = "_yr"
+    ) %>%
+    # Keep only QBs with both seasons present
+    filter(!is.na(.data[[paste0(x_stat, "_yr1")]]),
+           !is.na(.data[[paste0(x_stat, "_yr2")]]))
+  
+  x1 <- paste0(x_stat, "_yr1")
+  y1 <- paste0(y_stat, "_yr1")
+  x2 <- paste0(x_stat, "_yr2")
+  y2 <- paste0(y_stat, "_yr2")
+  
+  bg_qbs <- wide_qbs %>% filter(!qb_name %in% highlight_qbs)
+  fg_qbs <- wide_qbs %>% filter(qb_name %in% highlight_qbs)
+  
+  # 2. Build the plot
+  p <- ggplot() +
+    # Reference crosshairs at population medians
+    geom_vline(xintercept = median(c(wide_qbs[[x1]], wide_qbs[[x2]]), na.rm = TRUE),
+               linetype = "dashed", color = "grey75") +
+    geom_hline(yintercept = median(c(wide_qbs[[y1]], wide_qbs[[y2]]), na.rm = TRUE),
+               linetype = "dashed", color = "grey75")
+  
+  # Optional faint background arrows for the rest of the population
+  if (show_all_arrows) {
+    p <- p +
+      geom_segment(
+        data = bg_qbs,
+        aes(x = .data[[x1]], y = .data[[y1]], xend = .data[[x2]], yend = .data[[y2]]),
+        color = "grey85", linewidth = 0.4,
+        arrow = arrow(length = unit(0.12, "cm"), type = "closed")
+      )
+  } else {
+    # Background scatter of Year 1 & Year 2 points without cluttering arrows
+    p <- p +
+      geom_point(data = bg_qbs, aes(x = .data[[x1]], y = .data[[y1]]), color = "grey82", size = 1.8) +
+      geom_point(data = bg_qbs, aes(x = .data[[x2]], y = .data[[y2]]), color = "grey70", size = 1.8)
+  }
+  
+  # Highlighted QB vectors, start/end markers, and non-overlapping labels
+  p +
+    geom_segment(
+      data = fg_qbs,
+      aes(x = .data[[x1]], y = .data[[y1]], xend = .data[[x2]], yend = .data[[y2]], color = qb_name),
+      linewidth = 1.2,
+      arrow = arrow(length = unit(0.25, "cm"), type = "closed")
+    ) +
+    # Hollow circle = Year 1 start; filled circle = Year 2 end
+    geom_point(
+      data = fg_qbs,
+      aes(x = .data[[x1]], y = .data[[y1]], color = qb_name),
+      shape = 21, fill = "white", size = 3.2, stroke = 1.2
+    ) +
+    geom_point(
+      data = fg_qbs,
+      aes(x = .data[[x2]], y = .data[[y2]], color = qb_name),
+      size = 3.5
+    ) +
+    geom_text_repel(
+      data = fg_qbs,
+      aes(x = .data[[x2]], y = .data[[y2]], label = paste0(qb_name, " (Yr 2)"), color = qb_name),
+      fontface = "bold", size = 3.8, nudge_y = 0.01, show.legend = FALSE
+    ) +
+    labs(
+      title = paste("Year 1 → Year 2 Progression:", x_stat, "vs.", y_stat),
+      subtitle = "Hollow dot = Starter Year 1 | Arrowhead & solid dot = Starter Year 2",
+      x = x_stat,
+      y = y_stat,
+      color = "Highlighted QB"
+    ) +
+    theme_minimal(base_size = 13) +
+    theme(legend.position = "bottom")
+}
+```
+#I wanted to then print out the names of all the quarterbacks that are part of this 2026 "class" of second-years so I can start to throw around stats to try to figure out some specific other comps. The easiest comparison to make that I wanted to see visually was the difference between Washington and the other Big Ten quarterbacks. I tried a standard print and it told me there were 30 rows, so I just decided to print all of them.   
+
+```{r}
+consecutive_qb_seasons |>
+  filter(year == "2026") |>
+  print(n = 30, width = Inf)
+```
+
+#I could then identify Big Ten QBs with my eyes and pulled those in for one graph. I also wanted to have one graphic with Malik isolated. The two stats that Gemini pulled up initially were EPA per play and success rate, which are two of the more QB-individual statistics I was curious about, so I accepted it as a starting point. It wanted to look at those raw; I wanted to use the percentiles. I had it roll with the percentiles and graph the moves from year one to year two. 
+
+
+```{r}
+# 1. Plot raw EPA/play vs. Success Rate for Malik Washington
+plot_qb_vectors(
+  x_stat = "epa_per_play_pct",
+  y_stat = "success_rate_pct",
+  highlight_qbs = "Malik Washington"
+  
+)
+# 2. Compare several quarterbacks at once
+plot_qb_vectors(
+  x_stat = "epa_per_play_pct",
+  y_stat = "success_rate_pct",
+  highlight_qbs = c("Malik Washington", "Jayden Maiava", "Ryan Browne", "Demond Williams Jr.", "Drake Lindsey", "Colton Joseph")
+)
+```
+
+#Seeing this is fascinating. Five of the six quarterbacks, including Washington, regressed in their EPA per play percentile. This isn't even something I'd chalk up to a change in competition; only Colton Joseph was a transfer. That indicates that Washington is not necessarily an outlier in the regression. However, it's clear that he is in the bottom tier of Big Ten second-year starter quarterbacks by a considerable margin. Even just generally looking at your quarterback, having him be in the bottom 25th percentile in EPA added per play and in success rate is not very good. 
+
+#I want to look at more statistics with these selected quarterbacks, though. I want to look at win probability added and explosive play rate.
+
+```{r}
+plot_qb_vectors(
+  x_stat = "explosive_play_rate_pct",
+  y_stat = "total_wpa_pct",
+  highlight_qbs = c("Malik Washington", "Jayden Maiava", "Ryan Browne", "Demond Williams Jr.", "Drake Lindsey", "Colton Joseph")
+)
+```
+
+#Again, five of six quarterbacks dropped off in explosive play rate. Browne increased some. Win probability added, Washington increased, as did Browne and Williams. Joseph, Maiava and Lindsey decreased. This is really interesting to see, as it indicates to me that the statistical drop of Washington really isn't that significant compared to others, although his general status as the second-worst QB of his "class" in the Big Ten is also pretty clear.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 #New for 11/24 (I know it's late, my apologies, I had to disconnect from school as best I could and touch grass for a few days)
 
@@ -21,7 +411,7 @@ library
 # - Descriptive statistics to be calculated: mean, median, standard deviation
 # - Z-score to be calculated for each
 
-```{r epa-columns, eval=FALSE}
+```{r epa-columns, eval=FALSE} ###
 # Do not add an install step for cfbfastR here. pkgdown and R CMD check
 # render this vignette against the package being built; installing the
 # CRAN release would overwrite that dev build, and any function added
@@ -38,7 +428,7 @@ pbp |>
   dplyr::slice_head(n = 10)
 ```
 
-```{r team-epa, eval=FALSE}
+```{r team-epa, eval=FALSE} ###
 offense <- pbp |>
   dplyr::filter(!is.na(EPA)) |>
   dplyr::group_by(team = pos_team) |>
@@ -60,96 +450,6 @@ offense |>
 ```
 
 
-
-
-
-
-
-
-
-#Below, I pulled in the add_qb_epa function from the nflfastR's additional functions and I started trying to retrofit it before deciding that it wasn't worth the struggle yet. There are other, more important things to get in place first. 
-
-```{r}
-add_qb_epa <- function(pbp) {
-
-  if (nrow(pbp) == 0) {
-    user_message("Nothing to do. Return passed data frame.", "info")
-  } else {
-    # drop existing values of clean_pbp
-    pbp <- pbp |> dplyr::select(-dplyr::any_of("qb_epa"))
-
-    fumbles_df <- pbp |>
-      dplyr::filter(.data$play_type == 'Pass Completion' & .data$fumble_lost == 1 & !is.na(.data$epa) & !is.na(.data$down)) |>
-      dplyr::mutate(
-        half_seconds_remaining = dplyr::if_else(
-          .data$half_seconds_remaining <= 6,
-          0,
-          .data$half_seconds_remaining - 6
-        ),
-        down = as.numeric(.data$down),
-        # save old stuff for testing/checking
-        posteam_timeouts_pre = .data$posteam_timeouts_remaining,
-        defeam_timeouts_pre = .data$defteam_timeouts_remaining,
-        down_old = .data$down,
-        ydstogo_old = .data$ydstogo,
-        epa_old = .data$epa,
-        # update yard line, down, yards to go from play result
-        yardline_100 = .data$yardline_100 - .data$yards_gained,
-        down = dplyr::if_else(.data$yards_gained >= .data$ydstogo, 1, .data$down + 1),
-        # if the fumble spot would have resulted in turnover on downs, need to give other team the ball and fix
-        change = dplyr::if_else(.data$down == 5, 1, 0), down = dplyr::if_else(.data$down == 5, 1, .data$down),
-        # yards to go is 10 if its a first down, update otherwise
-        ydstogo = dplyr::if_else(.data$down == 1, 10, .data$ydstogo - .data$yards_gained),
-        # 10 yards to go if possession change
-        ydstogo = dplyr::if_else(.data$change == 1, 10, .data$ydstogo),
-        # flip field and timeouts for possession change
-        yardline_100 = dplyr::if_else(.data$change == 1, 100 - .data$yardline_100, .data$yardline_100),
-        posteam_timeouts_remaining = dplyr::if_else(.data$change == 1,
-                                                    .data$defeam_timeouts_pre,
-                                                    .data$posteam_timeouts_pre),
-        defteam_timeouts_remaining = dplyr::if_else(.data$change == 1,
-                                                    .data$posteam_timeouts_pre,
-                                                    .data$defeam_timeouts_pre),
-        # fix yards to go for goal line (eg can't have 1st & 10 inside opponent 10 yard line)
-        ydstogo = dplyr::if_else(.data$yardline_100 < .data$ydstogo, .data$yardline_100, .data$ydstogo),
-        ep_old = .data$ep
-      ) |>
-      dplyr::select(
-        "game_id", "play_id",
-        "season", "home_team", "posteam", "roof", "half_seconds_remaining",
-        "yardline_100", "down", "ydstogo",
-        "posteam_timeouts_remaining", "defteam_timeouts_remaining",
-        "down_old", "ep_old", "change"
-      )
-
-    if (nrow(fumbles_df) > 0) {
-      new_ep_df <- calculate_expected_points(fumbles_df) |>
-        dplyr::mutate(ep = dplyr::if_else(.data$change == 1, -.data$ep, .data$ep), fixed_epa = .data$ep - .data$ep_old) |>
-        dplyr::select("game_id", "play_id", "fixed_epa")
-
-      pbp <- pbp |>
-        dplyr::left_join(new_ep_df, by = c("game_id", "play_id")) |>
-        dplyr::mutate(qb_epa = dplyr::if_else(!is.na(.data$fixed_epa), .data$fixed_epa, .data$epa)) |>
-        dplyr::select(-"fixed_epa")
-    } else {
-      pbp <- pbp |> dplyr::mutate(qb_epa = .data$epa)
-    }
-  }
-
-  message_completed("added qb_epa", ...)
-
-  return(pbp)
-}
-```
-
-```{r}
-pbp_with_qb_epa <- add_qb_epa(pbp)
-```
-
-
-
-
-
 #New for 11/16
 
 #For my final project, I think that it'll be important to calculate how far away from average Washington is, which is where calculating the z-scores will be important. From there, I know you talked about regression with me previously, that's not something we've gotten to yet but it's something that I'll likely do.  
@@ -158,14 +458,14 @@ pbp_with_qb_epa <- add_qb_epa(pbp)
 
 
 
-```{r}
+```{r} ###
 library(cfbfastR)
 library(dplyr)
 library(ggplot2)
 install.packages("sdvplotR", repos = c("https://sportsdataverse.r-universe.dev", getOption("repos")))
 ```
 
-```{r}
+```{r} ###
 exports <- getNamespaceExports("cfbfastR")
 families <- c("load_cfb_", "load_espn_cfb_", "load_ncaa_mfb_", "cfbd_",
               "espn_", "fox_cfb_", "yahoo_cfb_", "calculate_")
@@ -177,7 +477,7 @@ data.frame(
   knitr::kable()
 ```
 
-```{r}
+```{r} ###
 passing_df <- dplyr::bind_rows(
    cfbd_stats_season_player(2026, team = "Maryland", category = "passing"),
    cfbd_stats_season_player(2010, team = "Maryland", category = "passing"),
