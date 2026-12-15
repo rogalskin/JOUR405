@@ -250,7 +250,7 @@ inspect_qb("Malik Washington")
 
 #Overall, this is a profile that proves my hypothesis true. Washington did not make statistically significant progress, and he is in the bottom 50% of passers in similar year 1-2 moves in a variety of statistics, including some that theoretically zero in on his performance as a quarterback without weighing the scenario around him as much.
 
-#Next, I trusted Gemini to create a function to graph the quarterbacks in the manner I'd want. 
+#Next, I trusted Gemini to create a function to graph the quarterbacks in the manner I'd want. Conversation here: https://gemini.google.com/share/d/1rk03uup-qFBwW1r5kKYksjw7efkKbblj?usp=sharing
 
 ```{r}
 plot_qb_vectors <- function(data = qb_percentiles,
@@ -381,7 +381,7 @@ plot_qb_vectors(
 
 #Again, five of six quarterbacks dropped off in explosive play rate. Browne increased some. Win probability added, Washington increased, as did Browne and Williams. Joseph, Maiava and Lindsey decreased. This is really interesting to see, as it indicates to me that the statistical drop of Washington really isn't that significant compared to others, although his general status as the second-worst QB of his "class" in the Big Ten is also pretty clear.
 
-#I wasn't fully sure where to go from here, so I reached out to you. The point you made to me that I'd lost in the several hundred lines of code and explanation was that I still needed to compare the rank of a quarterback's progression from their first to second year. The code that you provided is incredibly helpful, and I brought it in below; however, since there's a 
+#I wasn't fully sure where to go from here, so I reached out to you. The point you made to me that I'd lost in the several hundred lines of code and explanation was that I still needed to compare the rank of a quarterback's progression from their first to second year. The code that you provided is incredibly helpful, and I brought it in below; however, I wanted to pull in the other two stats, so I adjusted it. 
 
 #My thinking with these four statistics is fairly simple: EPA/play gives a look at how an offense's average play "adds" to the point total. Success rate is going to measure how often a team's play keeps them moving the chains on schedule, getting the number of yards needed for the down. These are commonly combined statistics, as they can help balance each other out: EPA generally gives a look at how "good" an offense is, while success rate can look at how consistently that quality benefits the offense, helping iron out chunk plays and give a better look overall. 
 
