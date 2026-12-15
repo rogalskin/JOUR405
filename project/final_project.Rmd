@@ -347,7 +347,7 @@ consecutive_qb_seasons |>
   print(n = 30, width = Inf)
 ```
 
-#I could then identify Big Ten QBs with my eyes and pulled those in for one graph. I also wanted to have one graphic with Malik isolated. The two stats that Gemini pulled up initially were EPA per play and success rate, which are two of the more QB-individual statistics I was curious about, so I accepted it as a starting point. It wanted to look at those raw; I wanted to use the percentiles. I had it roll with the percentiles and graph the moves from year one to year two. 
+#I could then identify Big Ten QBs with my eyes and pulled those in for one graph. I also wanted to have one graphic with Malik isolated. The two stats that Gemini pulled up initially were EPA per play and success rate, which are two of the statistics I was curious about, so I accepted it as a starting point. It wanted to look at those raw; I wanted to use the percentiles. I had it roll with the percentiles and graph the moves from year one to year two. 
 
 
 ```{r}
@@ -368,7 +368,8 @@ plot_qb_vectors(
 
 #Seeing this is fascinating. Five of the six quarterbacks, including Washington, regressed in their EPA per play percentile. This isn't even something I'd chalk up to a change in competition; only Colton Joseph was a transfer. That indicates that Washington is not necessarily an outlier in the regression. However, it's clear that he is in the bottom tier of Big Ten second-year starter quarterbacks by a considerable margin. Even just generally looking at your quarterback, having him be in the bottom 25th percentile in EPA added per play and in success rate is not very good. 
 
-#I want to look at more statistics with these selected quarterbacks, though. I want to look at win probability added and explosive play rate.
+#I want to look at more statistics with these selected quarterbacks, though. I want to look at win probability added and explosive play rate. I'll pull those into a separate graph below.
+
 
 ```{r}
 plot_qb_vectors(
@@ -379,6 +380,90 @@ plot_qb_vectors(
 ```
 
 #Again, five of six quarterbacks dropped off in explosive play rate. Browne increased some. Win probability added, Washington increased, as did Browne and Williams. Joseph, Maiava and Lindsey decreased. This is really interesting to see, as it indicates to me that the statistical drop of Washington really isn't that significant compared to others, although his general status as the second-worst QB of his "class" in the Big Ten is also pretty clear.
+
+#I wasn't fully sure where to go from here, so I reached out to you. The point you made to me that I'd lost in the several hundred lines of code and explanation was that I still needed to compare the rank of a quarterback's progression from their first to second year. The code that you provided is incredibly helpful, and I brought it in below; however, since there's a 
+
+#My thinking with these four statistics is fairly simple: EPA/play gives a look at how an offense's average play "adds" to the point total. Success rate is going to measure how often a team's play keeps them moving the chains on schedule, getting the number of yards needed for the down. These are commonly combined statistics, as they can help balance each other out: EPA generally gives a look at how "good" an offense is, while success rate can look at how consistently that quality benefits the offense, helping iron out chunk plays and give a better look overall. 
+
+#Those are the primary statistics I'm concerned about. The other two auxiliary statistics I want to look at are total win probability added and explosive play rate. Win probability, according to CFBfastR's explanation here (https://cfbfastr.sportsdataverse.org/articles/college-football-expected-points-model-fundamentals-part-v.html), is derived in part from expected points but is more specific in analyzing how the plays made by a player affect the likely outcome of the game. It's another way to adjust for the shortcomings of EPA to factor in more of that "crunch time" information. Explosive play rate is another way to try to quantify how much of the offense comes from those massive plays (standard is 10+ yards on a rush, 20+ yards on a pass) and thus see whether a quarterback's change in numbers could potentially be attributed to a change in big-yardage plays. 
+
+```{r}
+qb_changes <- consecutive_qb_seasons |>
+  select(qb_name, starter_year, epa_per_play, success_rate, total_wpa, explosive_play_rate) |>
+  pivot_wider(
+    names_from = starter_year,
+    values_from = c(epa_per_play, success_rate, total_wpa, explosive_play_rate),
+    names_sep = "_year"
+  ) |>
+  transmute(
+    qb_name,
+    epa_change = epa_per_play_year2 - epa_per_play_year1,
+    success_change = success_rate_year2 - success_rate_year1,
+    wpa_change = total_wpa_year2 - total_wpa_year1,
+    explosive_change = explosive_play_rate_year2 - explosive_play_rate_year1,
+    epa_percentile = round(100 * percent_rank(epa_change), 1),
+    success_percentile = round(100 * percent_rank(success_change), 1),
+    wpa_percentile = round(100 * percent_rank(wpa_change), 1),
+    explosive_percentile = round(100 * percent_rank(explosive_change), 1)
+  )
+
+# Show Washington's changes and their percentile ranks
+qb_changes |>
+  filter(qb_name == "Malik Washington")
+```
+
+#The primary two statistics are EPA per play percentile and success rate percentile. 
+
+#So the change in EPA of -0.023 between year 1 and 2 places Washington in about the 38th percentile of quarterbacks. That means about 38% of quarterbacks in his situation regressed or went backwards in EPA per play. 
+
+#The change in success rate of 0.1% puts Washington in roughly the 43rd percentile. As was the case in EPA, it appears that around 40% of comparable quarterbacks do not improve or get worse in success rate. That's a really valuable takeaway from this exercise. Of course, we also know that because Washington's progression was basically nought. 
+
+#Another similar situation unfolds with the explosive change, where Washington literally had zero difference between the percent of his plays going for big yardage from year 1 to year 2. It again falls around, but not quite on, the 40% mark. 
+
+#Washington's win probability added increased by 0.45 from year 1 to year 2, which puts him in the 57th percentile. Again, it appears the win probability one player adds to their team with their plays doesn't increase by a whole lot from year 1 to year 2. It's also interesting to acknowledge that Washington's EPA per play decreases, but his WPA increases — that suggests that he was overall less efficient but did more in the critical scenarios when he was needed for the team to win. That's also supported by Washington going from the 6th to 68th percentiles in red zone EPA from year 1 to year 2. 
+
+#This pretty much gives me everything I need to know to be able to do this story. However, I want to try the t-test we talked about for giggles.
+
+```{r}
+t.test(qb_changes$epa_change, mu = 0)
+t.test(qb_changes$wpa_change, mu = 0)
+```
+
+#From what I can tell, this means that quarterbacks' EPA per play increased by about 0.023 from year 1 to year 2. The p-value is under 0.05, which means this is a statistically significant finding from our pool of 374 quarterbacks. The range of the 95% confidence interval indicates that we would expect for quarterbacks to improve in EPA per play from year one to year two, both ends (0.009 to 0.036) are positive values.  
+
+#So what this tells us is an average quarterback in the situation that these quarterbacks are in is expected to improve in EPA per play from year one to year two. Washington did not. 
+
+#I've gone 435 lines in without saying it (shoutout House of Representatives), but this does also match the eye test. Having covered him for these last two years, the footwork really didn't look like it improved for Washington, he still looked like he was struggling to make the right calls. The "freshman mistakes" didn't get better. 
+
+#I went back and added in for WPA as well, and Washington's increase falls outside the confidence interval. That's really interesting, and it conflicts with some other stuff, as I reference. He's an enigma.
+
+
+#Story Pitch: 
+
+#From year 1 to year 2, Malik Washington's EPA per play dropped from 0.057 to 0.035. That's a decrease of 0.023 EPA per play. Since 2014, the 374 quarterbacks who (like Washington) had 200 passing attempts in two consecutive seasons for the first time averaged an INCREASE of 0.023 EPA per play from year 1 to year 2. He statistically regressed by the same amount a quarterback was expected to grow. 
+
+#At the same time, there is some nuance in Washington's progression, which is what we love. He did much better in win probability added — his total win percentage added went from 0.54 to 0.99, an increase of 0.45. Another t-test shows that quarterbacks average an increase of 0.18, and his increase comes outside the upper bounds of the 95% confidence interval — meaning, it's unusual that he would get that much better in win probability added. One factor that likely explains that is his red zone EPA, which went from being in the 6th percentile of quarterbacks in year 1 to the 68th percentile of quarterbacks in year 2. However, his interception rate skyrocketed and his late-down EPA plummeted. What a conundrum of a quarterback. 
+
+#Why does this matter, you may ask? 
+
+#Not every quarterback has to be good for their team to win. I'm currently listening to my team get piloted by the incredibly mid Mason Rudolph in a monsoon in the background, and that team is multiple games above .500 and all but guaranteed a playoff spot in the NFL. That's not to mention the difference in college, where guys like 'Will Howard' and 'JT Barrett' and 'JJ McCarthy' can win championships very easily. 
+
+#But in this NIL era, when these guys are potentially making an obscene amount of your annual NIL budget, it's much more important to determine how much they are contributing to your team's success — or shortcoming. That overcomes a potential problem that not all of these numbers are incredibly loud. 
+
+#This is also a relevant conversation to be having about Washington, who is going to be (I believe) the bellwether for how much of this roster hits the road and someone who has done an outstanding job of representing his university and his home. He WAS the #freegrandma movement. At the same time, the conversations about his return have to keep that important fact in mind — Washington did not get better from year 1 to year 2.
+
+#The statistical reporting is pretty much done at this point. From here on out, the reporting plan involves scouring previous press conferences to see where he was talked about by his former head coach, Mike Locksley, and his former interim head coach, Aazaar Abdul-Rahim. It'd also potentially be worth talking to his former offensive coordinator, Clint Trickett, and his new head coach, Lance Taylor. 
+
+#However, I know none of them are going to want to talk to me right now — Locksley and Trickett because they're fired, Taylor because they're still trying to retain him theoretically, and Abdul-Rahim, well, he probably would be happy to talk, I got a pretty solid rapport with him, but he doesn't even know what his job is going to be given the chat I had with him at the presser. If it's an assistant, football policy is that they don't let assistants talk. Washington also hates Maryland media right now, given the last thing he gave us was a mano-a-mano challenge to not talk to his parents and talk to him instead, I don't think he'd want to talk about himself regressing. 
+
+#So basically, all that to say, getting more quotes is a very real problem, not just potential. As a result, we're just gonna be relying on previous quotes. I'll throw a line to Abdul-Rahim, but I really don't think strategic comms will approve us having a conversation. 
+
+#At this point, then, this is pretty much good to go. I've done too much work on this today, but I'll start writing out the real story tomorrow. More graphics will likely need to be made. I think the one thing I want to do better is create a graphic for a "report card" for Washington for selected statistics and the percentile in which he sits. That's something I'll get the TT graphic designer on. 
+
+#It's showtime, though. This feels fleshed-out and ready. Hope you agree.
+
+
+
 
 
 
